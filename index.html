@@ -64,6 +64,8 @@
   .plan li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .plan li span:last-child { text-align: right; white-space: nowrap; }
   .plan li:last-child { border-bottom: 0; }
+  .banner.warn { background: #3a2a12; color: var(--hot); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .banner.warn button { background: var(--hot); color: #2b1a05; font-weight: 700; flex: none; }
   .banner { background: #143322; color: var(--accent); border-radius: 12px; padding: 10px 14px; margin-bottom: 12px; font-weight: 600; }
   .slot.isdone { opacity: .75; }
   .donetag { color: var(--accent); font-weight: 700; font-size: 14px; }
@@ -347,10 +349,14 @@ const exDef = def => def.ladder ? { ...HSPU[D.hspu], ss: def.ss, ladder: true } 
 /* ---------- storage ---------- */
 const defaults = () => ({ onboarded: false, settings: { unit: 'lb', goal: 10, rest: 60, prep: 5, prog: 'double' }, hspu: 0, workouts: [], weights: [], checkins: [], active: null, plan: {} });
 function load() {
+  let raw = null;
+  try { raw = localStorage.getItem(KEY) } catch (e) {}
   try {
-    const d = JSON.parse(localStorage.getItem(KEY));
+    const d = JSON.parse(raw);
     if (d && Array.isArray(d.workouts)) { const base = defaults(); return { ...base, ...d, settings: { ...base.settings, ...d.settings } } }
   } catch (e) {}
+  // something is stored but can't be read: keep a copy so starting over never overwrites it
+  if (raw) try { localStorage.setItem(`${KEY}-unreadable-${Date.now()}`, raw) } catch (e) {}
   return defaults();
 }
 let D = load();
@@ -390,7 +396,7 @@ function bumpPlan(slot, sid) {
 // earlier versions could shift a session onto a future Sunday morning; Sunday is Get outside now
 for (const [k, o] of Object.entries(D.plan || {})) if (o && 'am' in o && isSun(k) && k > ymd()) delete o.am;
 // evenings moved to Low Back Ability: shifts made under the old Unwind schedule no longer line up
-if (!D.lbaEvenings) { for (const [k, o] of Object.entries(D.plan || {})) if (o && k > ymd()) delete o.pm; D.lbaEvenings = true; save() }
+if (!D.lbaEvenings) { for (const [k, o] of Object.entries(D.plan || {})) if (o && k > ymd()) delete o.pm; D.lbaEvenings = true; if (D.onboarded) save() }
 function byDate(list, date, entry) { const out = list.filter(x => x.date !== date); out.push(entry); return out.sort((a, b) => a.date < b.date ? -1 : 1) }
 
 /* ---------- stats ---------- */
@@ -530,6 +536,7 @@ function onboardHTML() {
       <label class="field">Current body weight (optional)<input id="obWeight" inputmode="decimal" placeholder="e.g. 180"></label>
     </section>
     <button class="primary wide" data-act="onboard">Start my plan</button>
+    <button class="link wide" data-act="import">Restore from a backup file</button>
   </div>`;
 }
 
@@ -565,6 +572,7 @@ function todayHTML() {
   if (pmFirst) cards.reverse();
   return `<header class="top"><div><p class="muted">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p><h1>${greeting()}</h1></div></header>
   ${wk >= s.goal ? '<div class="banner">🏆 Weekly goal reached — nice work.</div>' : ''}
+  ${D.workouts.length >= 5 && (!D.lastBackup || Date.now() - D.lastBackup > 14 * 864e5) ? `<div class="banner warn"><span>💾 Your history is saved only on this phone. ${D.lastBackup ? 'Last backup over 2 weeks ago.' : 'No backup yet.'}</span><button class="small" data-act="export">Back up</button></div>` : ''}
   <section class="card week">
     <div><h2>This week</h2><p class="big">${wk}<span class="muted"> / ${s.goal} sessions</span></p><div class="dots">${dots}</div></div>
     <div class="streak"><b>${streak}</b><span class="muted small">week<br>streak</span></div>
@@ -1025,9 +1033,10 @@ async function exportData() {
   const name = `fittrack-backup-${ymd()}.json`, blob = new Blob([JSON.stringify(D, null, 2)], { type: 'application/json' });
   const file = new File([blob], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
-    try { await navigator.share({ files: [file], title: 'FitTrack backup' }); return } catch (e) { if (e.name === 'AbortError') return }
+    try { await navigator.share({ files: [file], title: 'FitTrack backup' }); D.lastBackup = Date.now(); save(); render(); return } catch (e) { if (e.name === 'AbortError') return }
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  D.lastBackup = Date.now(); save(); render();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
@@ -1194,6 +1203,7 @@ document.addEventListener('change', e => {
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet() });
 
 render();
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist() } catch (e) {}
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
