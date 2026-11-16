@@ -1,7 +1,7 @@
 // Offline support. App files load from the network when it answers quickly (so updates show up
-// right away) and from this cache otherwise.
-const CACHE = 'fittrack-v12';
-const CORE = ['./', 'index.html', 'manifest.webmanifest',
+// right away) and from this cache otherwise. Firebase library files are versioned, so they're cache-first.
+const CACHE = 'fittrack-v13';
+const CORE = ['./', 'index.html', 'sync.js', 'firebase-config.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
@@ -18,10 +18,15 @@ const timeout = ms => new Promise((_, rej) => setTimeout(() => rej(new Error('sl
 
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  e.respondWith(
-    Promise.race([fetch(req).then(res => store(req, res)), timeout(4000)])
-      .catch(() => caches.match(req, { ignoreSearch: true })
-        .then(hit => hit || (req.mode === 'navigate' ? caches.match('index.html') : Response.error())))
-  );
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin === location.origin) {
+    e.respondWith(
+      Promise.race([fetch(req).then(res => store(req, res)), timeout(4000)])
+        .catch(() => caches.match(req, { ignoreSearch: true })
+          .then(hit => hit || (req.mode === 'navigate' ? caches.match('index.html') : Response.error())))
+    );
+  } else if (url.hostname === 'www.gstatic.com' && url.pathname.startsWith('/firebasejs/')) {
+    e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => store(req, res))));
+  }
 });

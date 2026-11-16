@@ -158,6 +158,7 @@
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .chip { padding: 7px 12px; font-size: 14px; border-radius: 999px; }
   .chip.on { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+  .err { color: var(--danger); }
   .pick { display: flex; flex-direction: column; align-items: flex-start; width: 100%; text-align: left; margin-top: 8px; }
   #toast { position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 12px); transform: translate(-50%, -120px); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-weight: 600; transition: transform .25s; z-index: 20; max-width: calc(100% - 32px); }
   #toast.show { transform: translate(-50%, 0); }
@@ -360,7 +361,10 @@ function load() {
   return defaults();
 }
 let D = load();
-function save() { try { localStorage.setItem(KEY, JSON.stringify(D)) } catch (e) { toast('Could not save — is storage full?') } }
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(D)) } catch (e) { toast('Could not save — is storage full?') }
+  if (window.FTSync) FTSync.changed();   // cloud sync (sync.js) pushes whatever changed
+}
 function addWorkout(w) { D.workouts.push(w); D.workouts.sort((a, b) => a.at - b.at) }
 /* The weekly SCHEDULE is the default; D.plan holds per-date changes made by picking a different session
  * (plan[date] = { am?, pm? }, null = rest). */
@@ -536,6 +540,7 @@ function onboardHTML() {
       <label class="field">Current body weight (optional)<input id="obWeight" inputmode="decimal" placeholder="e.g. 180"></label>
     </section>
     <button class="primary wide" data-act="onboard">Start my plan</button>
+    <button class="ghost wide" id="obSync" data-act="syncSignIn" ${window.FTSync && FTSync.available() ? '' : 'hidden'}>Already use FitTrack? Sign in to get your history back</button>
     <button class="link wide" data-act="import">Restore from a backup file</button>
   </div>`;
 }
@@ -572,7 +577,7 @@ function todayHTML() {
   if (pmFirst) cards.reverse();
   return `<header class="top"><div><p class="muted">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}</p><h1>${greeting()}</h1></div></header>
   ${wk >= s.goal ? '<div class="banner">🏆 Weekly goal reached — nice work.</div>' : ''}
-  ${D.workouts.length >= 5 && (!D.lastBackup || Date.now() - D.lastBackup > 14 * 864e5) ? `<div class="banner warn"><span>💾 Your history is saved only on this phone. ${D.lastBackup ? 'Last backup over 2 weeks ago.' : 'No backup yet.'}</span><button class="small" data-act="export">Back up</button></div>` : ''}
+  ${D.workouts.length >= 5 && !(window.FTSync && FTSync.backedUp()) && (!D.lastBackup || Date.now() - D.lastBackup > 14 * 864e5) ? `<div class="banner warn"><span>💾 Your history is saved only on this phone. ${D.lastBackup ? 'Last backup over 2 weeks ago.' : 'No backup yet.'}</span><button class="small" data-act="export">Back up</button></div>` : ''}
   <section class="card week">
     <div><h2>This week</h2><p class="big">${wk}<span class="muted"> / ${s.goal} sessions</span></p><div class="dots">${dots}</div></div>
     <div class="streak"><b>${streak}</b><span class="muted small">week<br>streak</span></div>
@@ -1011,9 +1016,10 @@ function settingsHTML() {
     <p class="muted small"><b>Freestanding handstand push-up</b>: a ${HSPU.length}-step ladder on Strength A and C. The wall steps build the pressing strength, while Tuesday and Thursday evenings train the balance from day one, so both are ready by the time you reach the freestanding steps.</p>
     <p class="muted small">If back pain is sharp, runs down a leg, or isn't getting better after a few weeks, get it checked by a physio.</p>
   </section>
+  <section class="card" id="syncCard">${window.FTSync ? FTSync.cardHTML() : ''}</section>
   <section class="card">
     <h2>Your data</h2>
-    <p class="muted small">Everything is saved on this phone only. Export a backup now and then, especially before switching phones.</p>
+    <p class="muted small">Everything is saved on this phone${window.FTSync && FTSync.backedUp() ? ' and backed up to the cloud' : ' only, unless you sign in above'}. A backup file is an extra copy you keep yourself.</p>
     <div class="row"><button data-act="export">Export backup</button><button data-act="import">Import backup</button></div>
     <button class="danger wide" data-act="erase">Erase everything</button>
   </section>`;
@@ -1165,7 +1171,8 @@ const actions = {
   export() { exportData() },
   import() { $('#importFile').click() },
   erase() {
-    if (!confirm('Erase all sessions, weigh-ins and settings from this phone? This cannot be undone.')) return;
+    if (!confirm('Erase all sessions, weigh-ins and settings from this phone? If you are signed in, you will be signed out and your cloud copy is kept.')) return;
+    if (window.FTSync) FTSync.forget();   // so erasing this phone doesn't erase the cloud copy too
     localStorage.removeItem(KEY); D = defaults(); stopRest(); if (P) { clearInterval(pTick); P = null } letSleep(); tab = 'today'; render();
   }
 };
@@ -1206,5 +1213,7 @@ render();
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist() } catch (e) {}
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
+<script src="firebase-config.js"></script>
+<script src="sync.js"></script>
 </body>
 </html>
