@@ -78,6 +78,8 @@
   .setn { color: var(--muted); text-align: center; font-weight: 700; }
   .set label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
   .set input { text-align: center; padding: 10px 4px; font-size: 18px; font-weight: 600; }
+  .set.timed { grid-template-columns: 24px 1fr 1fr 46px 46px; }
+  .go { height: 46px; padding: 0; font-size: 18px; color: var(--accent); }
   .check { height: 46px; padding: 0; font-size: 20px; font-weight: 800; color: var(--muted); }
   .set.done .check { background: var(--accent); color: var(--accent-ink); }
   .set.done input { border-color: #1e6b41; }
@@ -105,6 +107,8 @@
   #rest { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 64px); display: flex; justify-content: center; padding: 0 16px; z-index: 5; }
   #rest[hidden] { display: none; }
   #rest .bar { width: 100%; max-width: 528px; display: flex; align-items: center; gap: 10px; background: var(--accent); color: var(--accent-ink); border-radius: 16px; padding: 10px 12px 10px 16px; box-shadow: 0 8px 24px #0008; }
+  #rest .bar.hold { background: var(--hot); color: #2b1a05; }
+  #rest .bar.ready { background: var(--card2); color: var(--text); }
   #rest b { font-size: 24px; font-variant-numeric: tabular-nums; flex: 1; }
   #rest button { background: #0002; color: inherit; font-weight: 700; padding: 8px 12px; }
 
@@ -628,10 +632,11 @@ function workoutHTML() {
       ${ex.t ? `<p class="muted small">${esc(ex.t)}</p>` : ''}
       ${ex.hint ? `<p class="hint">${esc(ex.hint)}</p>` : ''}
       ${ex.last ? `<p class="muted small">Last time: ${esc(ex.last)}</p>` : ''}
-      <div>${ex.sets.map((s, j) => `<div class="set ${s.done ? 'done' : ''}">
+      <div>${ex.sets.map((s, j) => `<div class="set ${ex.u === 'sec' ? 'timed' : ''} ${s.done ? 'done' : ''}">
         <span class="setn">${j + 1}</span>
         <label><input inputmode="numeric" data-e="${i}" data-s="${j}" data-f="reps" value="${s.reps ?? ''}" aria-label="Set ${j + 1} ${ex.u}">${ex.u}</label>
         ${ex.w ? `<label><input inputmode="decimal" data-e="${i}" data-s="${j}" data-f="weight" value="${s.weight ?? ''}" placeholder="–" aria-label="Set ${j + 1} weight">${unit}</label>` : '<span></span>'}
+        ${ex.u === 'sec' ? (s.done ? '<span></span>' : `<button class="go" data-act="setGo" data-e="${i}" data-s="${j}" aria-label="Start the set ${j + 1} timer">▶</button>`) : ''}
         <button class="check" data-act="toggle" data-e="${i}" data-s="${j}" aria-label="Set ${j + 1} done" aria-pressed="${s.done}">✓</button>
       </div>`).join('')}</div>
       <div class="row"><button class="ghost small" data-act="addset" data-e="${i}">+ Set</button>${ex.sets.length > 1 ? `<button class="ghost small" data-act="rmset" data-e="${i}">− Set</button>` : ''}${ex.sets.some(s => !s.done) ? `<button class="ghost small" data-act="allset" data-e="${i}">✓ All sets</button>` : ''}</div>
@@ -681,6 +686,7 @@ function celebrate(line, extras = [], askFeel = false) {
 /* ---------- rest timer (between strength sets) ---------- */
 let restEnd = 0, restTick = null;
 function startRest() {
+  endSetTimer();
   restEnd = Date.now() + D.settings.rest * 1000;
   const el = $('#rest');
   el.innerHTML = `<div class="bar"><span>Rest</span><b id="restLeft"></b><button data-act="rest30">+30s</button><button data-act="restskip">Skip</button></div>`;
@@ -692,7 +698,42 @@ function drawRest() {
   if (left <= 0) { stopRest(); vibrate([200, 100, 200]); beep(); toast('Rest over — next set!'); return }
   const el = $('#restLeft'); if (el) el.textContent = mmss(left);
 }
-function stopRest() { clearInterval(restTick); restTick = null; $('#rest').hidden = true; document.body.classList.remove('has-rest') }
+function stopRest() { endSetTimer(); clearInterval(restTick); restTick = null; $('#rest').hidden = true; document.body.classList.remove('has-rest') }
+
+/* ---------- set timer (sets counted in seconds: holds, hangs, planks) ----------
+ * ▶ on a set: the get-ready countdown, then the set's seconds in the bottom bar. At the end the set is ticked off
+ * and the rest timer starts, as if ✓ had been tapped. */
+let setT = null, setTick = null;
+function startSetTimer(e, s) {
+  stopRest(); initAudio(); keepAwake();
+  const secs = Math.max(1, Math.round(num(D.active.exercises[e].sets[s].reps) || 30)), prep = D.settings.prep;
+  setT = { e, s, secs, phase: prep ? 'ready' : 'go', end: Date.now() + (prep || secs) * 1000, lastBeep: null };
+  if (!prep) beep(1046, 0.35);
+  drawSetBar(); setTick = setInterval(tickSet, 200); tickSet();
+}
+function drawSetBar() {
+  const ex = D.active.exercises[setT.e], el = $('#rest'), go = setT.phase === 'go';
+  el.innerHTML = `<div class="bar ${go ? 'hold' : 'ready'}"><span>${go ? `${esc(ex.n)} · set ${setT.s + 1}` : `Get ready · ${esc(ex.n)}`}</span><b id="setLeft"></b><button data-act="setStop">Stop</button></div>`;
+  el.hidden = false; document.body.classList.add('has-rest');
+}
+function tickSet() {
+  if (!setT) return;
+  const left = Math.ceil((setT.end - Date.now()) / 1000);
+  if (left <= 0) {
+    if (setT.phase === 'ready') {
+      Object.assign(setT, { phase: 'go', end: Date.now() + setT.secs * 1000, lastBeep: null });
+      beep(1046, 0.35); vibrate(150); drawSetBar(); tickSet(); return;
+    }
+    const set = D.active && D.active.exercises[setT.e]?.sets[setT.s];
+    beep(1046, 0.6); vibrate([200, 100, 200]);
+    if (set) { set.done = true; save(); scrollKeep(render) }
+    startRest();
+    return;
+  }
+  if (left <= 3 && setT.lastBeep !== left) { setT.lastBeep = left; beep(520, 0.12) }
+  const el = $('#setLeft'); if (el) el.textContent = mmss(left);
+}
+function endSetTimer() { clearInterval(setTick); setTick = null; setT = null }
 
 /* ---------- warm-up timer (strength sessions) ---------- */
 let warmEnd = 0, warmTick = null, warmBeep = null;
@@ -1058,6 +1099,8 @@ const actions = {
   },
   begin(el) { begin(el.dataset.sid, el.dataset.slot || null) },
   swap(el) { swapSheet(el.dataset.slot) },
+  setGo(el) { startSetTimer(+el.dataset.e, +el.dataset.s) },
+  setStop() { stopRest() },
   toggle(el) {
     const set = D.active.exercises[el.dataset.e].sets[el.dataset.s];
     set.done = !set.done; save(); initAudio();
