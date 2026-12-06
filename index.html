@@ -42,6 +42,7 @@
   .ghost { background: transparent; border: 1px solid var(--line); }
   .danger { background: transparent; color: var(--danger); border: 1px solid #5a2d28; }
   .link { background: none; color: var(--muted); padding: 8px 0; text-decoration: underline; font-size: 14px; }
+  .links { display: flex; flex-wrap: wrap; column-gap: 20px; }
   .wide { width: 100%; display: block; margin-top: 12px; }
   button.small { padding: 8px 12px; font-size: 14px; }
   .tile { text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 16px; border-radius: 16px; background: var(--card); }
@@ -62,7 +63,8 @@
   .streak b { font-size: 28px; color: var(--accent); }
   .plan { list-style: none; padding: 0; margin: 10px 0 0; }
   .plan li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-  .plan li span:last-child { text-align: right; white-space: nowrap; }
+  .plan li > span { min-width: 0; overflow-wrap: anywhere; }
+  .plan li > span + span { text-align: right; white-space: nowrap; flex: none; }
   .plan li:last-child { border-bottom: 0; }
   .banner.warn { background: #3a2a12; color: var(--hot); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   .banner.warn button { background: var(--hot); color: #2b1a05; font-weight: 700; flex: none; }
@@ -568,8 +570,8 @@ function slotCard(slot, sid) {
     ${s.fb && fbNext() ? `<p class="hint">🎯 ${esc(fbText(fbNext()))} (${fbNext().why})</p>` : ''}
     <ul class="plan">${previewList(s)}</ul>
     ${done ? '' : `<button class="primary wide" data-act="begin" data-sid="${sid}" data-slot="${slot}">Start</button>`}
-    <button class="link" data-act="swap" data-slot="${slot}">${done ? 'Do another session' : 'Swap for another session'}</button>
-    ${!done && s.kind === 'timed' ? `<button class="link" data-act="logPast" data-sid="${sid}" data-slot="${slot}" style="margin-left:16px">Did it without the timer?</button>` : ''}
+    <div class="links"><button class="link" data-act="swap" data-slot="${slot}">${done ? 'Do another session' : 'Swap for another session'}</button>
+    ${!done && s.kind === 'timed' ? `<button class="link" data-act="logPast" data-sid="${sid}" data-slot="${slot}">Did it without the timer?</button>` : ''}</div>
   </section>`;
 }
 function todayHTML() {
